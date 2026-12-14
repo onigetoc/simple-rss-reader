@@ -14,6 +14,8 @@ import {
   Layers,
   Sparkles,
   BookOpen,
+  Folder,
+  Tags,
 } from 'lucide-react';
 import { FeedItem } from '../types';
 import { Youtube } from '../utils/youtube';
@@ -147,6 +149,10 @@ interface ArticleReaderViewProps {
   faviconUrl?: string | null;
   /** Runs a search for this tag across ALL Feeds. */
   onTagSearch?: (tag: string) => void;
+  /** Categories the article's source belongs to, shown at the far left of the header row. */
+  feedCategories?: Array<{ id: string; name: string }>;
+  /** Opens the aggregated view of a clicked category. */
+  onSelectCategory?: (categoryId: string) => void;
 }
 
 export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
@@ -166,6 +172,8 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
   onFontSizeChange,
   faviconUrl,
   onTagSearch,
+  feedCategories = [],
+  onSelectCategory,
 }) => {
   const [copied, setCopied] = useState(false);
   // Default to stored font size preference so it is remembered across sessions
@@ -425,7 +433,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         className="flex-1 overflow-y-auto px-4 sm:px-8 lg:px-12 py-8"
       >
         <div className="max-w-3xl mx-auto space-y-8">
-          {/* Feed Title & Category Header */}
+          {/* Feed Title, Categories & Tags Header */}
           <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
             {article.feedTitle && (
               <span className="inline-flex items-center gap-1.5 font-semibold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2.5 py-1 rounded-md border border-amber-500/20">
@@ -438,8 +446,54 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                 {getSafeDisplayString(article.feedTitle)}
               </span>
             )}
+            {article.feedTitle && feedCategories.length > 0 && (
+              <span
+                className="h-4 w-px flex-shrink-0 bg-zinc-300 dark:bg-zinc-700"
+                aria-hidden="true"
+              />
+            )}
+            {feedCategories.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <Folder
+                  className="w-3.5 h-3.5 flex-shrink-0 text-amber-500/70"
+                  aria-hidden="true"
+                />
+                {feedCategories.map((category) => {
+                  const chipClass =
+                    'inline-flex items-center font-semibold text-zinc-700 dark:text-zinc-200 bg-zinc-100 dark:bg-zinc-800/80 px-2 py-0.5 rounded-md border border-zinc-200 dark:border-zinc-700';
+                  return onSelectCategory ? (
+                    <button
+                      key={category.id}
+                      type="button"
+                      onClick={() => onSelectCategory(category.id)}
+                      title={`Open category "${category.name}"`}
+                      aria-label={`Open category ${category.name}`}
+                      className={`${chipClass} hover:border-amber-500/50 hover:bg-amber-500/10 hover:text-amber-700 dark:hover:text-amber-300 transition-colors cursor-pointer`}
+                    >
+                      {category.name}
+                    </button>
+                  ) : (
+                    <span key={category.id} className={chipClass}>
+                      {category.name}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+            {feedCategories.length > 0 &&
+              article.categories &&
+              article.categories.length > 0 && (
+                <span
+                  className="h-4 w-px flex-shrink-0 bg-zinc-300 dark:bg-zinc-700"
+                  aria-hidden="true"
+                />
+              )}
             {article.categories && article.categories.length > 0 && (
               <div className="flex items-center gap-1.5 flex-wrap">
+                <Tags
+                  className="w-3.5 h-3.5 flex-shrink-0 text-sky-600/70 dark:text-sky-400/70"
+                  aria-hidden="true"
+                />
                 {article.categories.map((cat, idx) => {
                   const label = getSafeDisplayString(cat);
                   if (!label) return null;

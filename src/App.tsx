@@ -998,6 +998,19 @@ export default function App() {
     return (key ? cachedFeeds[key]?.faviconUrl : null) || getGoogleFaviconUrl(feedUrl);
   }, [selectedArticle, cachedFeeds]);
 
+  // Categories of the feed the open article comes from, shown as clickable
+  // chips at the far left of the reader header.
+  const selectedArticleFeedCategories = useMemo(() => {
+    if (!selectedArticle) return [];
+    const feedUrl = selectedArticle.feedUrl || '';
+    const key = findCachedFeedKey(feedUrl, cachedFeeds) || feedUrl;
+    const ids = feedCategories[normalizeFeedUrl(key)] ?? [];
+    return ids
+      .map((id) => categories.find((category) => category.id === id))
+      .filter((category): category is FeedCategory => Boolean(category))
+      .map((category) => ({ id: category.id, name: category.name }));
+  }, [selectedArticle, cachedFeeds, feedCategories, categories]);
+
   const currentArticleIndex = useMemo(() => {
     if (!selectedArticleId) return -1;
     return displayedItems.findIndex((item) => item.id === selectedArticleId);
@@ -1325,6 +1338,8 @@ export default function App() {
               hasNext={currentArticleIndex < displayedItems.length - 1}
               hasPrev={currentArticleIndex > 0}
               faviconUrl={selectedArticleFaviconUrl}
+              feedCategories={selectedArticleFeedCategories}
+              onSelectCategory={handleSelectCategory}
               nextTitle={
                 currentArticleIndex < displayedItems.length - 1
                   ? displayedItems[currentArticleIndex + 1]?.title
