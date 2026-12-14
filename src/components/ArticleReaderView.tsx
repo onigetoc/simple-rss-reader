@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { FeedItem } from '../types';
 import { Youtube } from '../utils/youtube';
-import { isImageTooSmall, isLikelyTrackingImage } from '../utils/imageFilter';
+import { isImageTooSmall, isLikelyTrackingImage, normalizeImageUrlKey } from '../utils/imageFilter';
 import { FeedFavicon } from './FeedFavicon';
 import {
   ArticleFontSize,
@@ -76,6 +76,58 @@ function ensureBlankLinks(rawHtml?: string): string {
   }
 }
 
+/**
+ * Removes every <img> in the body that is the very same image as the item's
+ * attached image (the hero shown at the top), so it isn't displayed twice.
+ *
+ * Some feeds repeat the attachment verbatim at the start of the body — Politico
+ * puts the same `<img src>` as its `media:content` at the top of
+ * `content:encoded`. Only the exact same image is dropped (URL compared through
+ * `normalizeImageUrlKey`), never a different picture, and only when the hero is
+ * actually going to be rendered.
+ */
+function stripDuplicateHeroImages(rawHtml: string, heroUrl?: string | null): string {
+  const heroKey = normalizeImageUrlKey(heroUrl);
+  if (!rawHtml || !heroKey) return rawHtml;
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(rawHtml, 'text/html');
+    const images = Array.from(doc.querySelectorAll('img'));
+
+    for (const img of images) {
+      const srcset = (img.getAttribute('srcset') || '')
+        .split(',')
+        .map((candidate) => candidate.trim().split(/\s+/)[0]);
+      const candidates = [img.getAttribute('src'), ...srcset].filter(Boolean);
+      if (!candidates.some((candidate) => normalizeImageUrlKey(candidate) === heroKey)) continue;
+
+      // Feeds often put a <br> spacer right after the attachment
+      // (`<img ... /><br /><p>Body…</p>`): drop the leftovers too.
+      let sibling = img.nextSibling;
+      while (sibling) {
+        const isSpacerBr =
+          sibling.nodeType === 1 && (sibling as Element).tagName.toLowerCase() === 'br';
+        const isBlankText = sibling.nodeType === 3 && !sibling.textContent?.trim();
+        if (!isSpacerBr && !isBlankText) break;
+        const toRemove = sibling;
+        sibling = sibling.nextSibling;
+        toRemove.parentNode?.removeChild(toRemove);
+      }
+
+      // An emptied wrapper (<p><img></p>, <figure><img></figure>) is noise too.
+      const parent = img.parentElement;
+      img.remove();
+      if (parent && !parent.textContent?.trim() && !parent.querySelector('img, video, iframe')) {
+        parent.remove();
+      }
+    }
+
+    return doc.body.innerHTML;
+  } catch {
+    return rawHtml;
+  }
+}
+
 interface ArticleReaderViewProps {
   article: FeedItem;
   onBack: () => void;
@@ -93,6 +145,8 @@ interface ArticleReaderViewProps {
   onFontSizeChange?: (size: ArticleFontSize) => void;
   /** URL of the feed's favicon, shown in the source badge. */
   faviconUrl?: string | null;
+  /** Runs a search for this tag across ALL Feeds. */
+  onTagSearch?: (tag: string) => void;
 }
 
 export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
@@ -111,6 +165,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
   fontSize: propFontSize,
   onFontSizeChange,
   faviconUrl,
+  onTagSearch,
 }) => {
   const [copied, setCopied] = useState(false);
   // Default to stored font size preference so it is remembered across sessions
@@ -124,12 +179,6 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
       onFontSizeChange(newSize);
     }
   };
-
-  // Prepare article HTML with all links opening in target="_blank"
-  const processedHtml = useMemo(() => {
-    const raw = article.content || article.description || '';
-    return ensureBlankLinks(raw);
-  }, [article.content, article.description]);
 
   // Click delegation ensuring any link clicked opens in a new blank tab
   const handleArticleContentClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -169,6 +218,27 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
       setHeroImageOk(false);
     }
   };
+
+  // True when the hero image is (or is about to be) rendered above the body.
+  const heroVisible = Boolean(
+    article.imageUrl && heroImageOk && (!effectiveVideoUrl || !isYoutubeThumbnail)
+  );
+
+  // Prepare article HTML: links open in a new tab, and the attached image isn't
+  // repeated when the feed already embeds it at the top of the body.
+  const processedHtml = useMemo(() => {
+    const raw = article.content || article.description || '';
+    // Only dedupe when the hero is actually displayed above the body, so a
+    // rejected hero never costs us the image (heroImageOk flips after load).
+    return ensureBlankLinks(
+      stripDuplicateHeroImages(raw, heroVisible ? article.imageUrl : null)
+    );
+  }, [
+    article.content,
+    article.description,
+    article.imageUrl,
+    heroVisible,
+  ]);
 
   // Handle keyboard shortcuts (ArrowLeft, ArrowRight, Escape)
   useEffect(() => {
@@ -373,13 +443,26 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                 {article.categories.map((cat, idx) => {
                   const label = getSafeDisplayString(cat);
                   if (!label) return null;
+                  if (!onTagSearch) {
+                    return (
+                      <span
+                        key={idx}
+                        className="px-2 py-0.5 rounded bg-zinc-200/80 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-medium"
+                      >
+                        {label}
+                      </span>
+                    );
+                  }
                   return (
-                    <span
+                    <button
                       key={idx}
-                      className="px-2 py-0.5 rounded bg-zinc-200/80 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-medium"
+                      type="button"
+                      onClick={() => onTagSearch(label)}
+                      title={`Search "${label}" in all feeds`}
+                      className="px-2 py-0.5 rounded bg-zinc-200/80 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-medium hover:bg-amber-500/20 hover:text-amber-700 dark:hover:text-amber-300 cursor-pointer transition-colors"
                     >
                       {label}
-                    </span>
+                    </button>
                   );
                 })}
               </div>
@@ -417,7 +500,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           </div>
 
           {/* Hero Image if available (and not redundant with video player) */}
-          {article.imageUrl && heroImageOk && (!effectiveVideoUrl || !isYoutubeThumbnail) && (
+          {heroVisible && (
             <div className="rounded-2xl overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900">
               <img
                 src={article.imageUrl}

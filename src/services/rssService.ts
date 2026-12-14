@@ -2,11 +2,12 @@ import { FeedItem, FeedMetadata, FeedResponse } from '../types';
 import { isLikelyTrackingImage } from '../utils/imageFilter';
 
 const STORAGE_FAVORITES_KEY = 'rss_viewer_favorites_v1';
-const STORAGE_HISTORY_KEY = 'rss_viewer_history_v1';
+export const STORAGE_HISTORY_KEY = 'rss_viewer_history_v1';
 const STORAGE_THEME_KEY = 'rss_viewer_theme_v1';
 const STORAGE_FONT_SIZE_KEY = 'rss_viewer_font_size_v1';
-const STORAGE_FEEDS_CACHE_KEY = 'rss_viewer_feeds_cache_v2';
+export const STORAGE_FEEDS_CACHE_KEY = 'rss_viewer_feeds_cache_v2';
 const STORAGE_CACHE_TTL_KEY = 'rss_viewer_cache_ttl_v1';
+const STORAGE_MAX_FEEDS_KEY = 'rss_viewer_max_feeds_v1';
 
 export type ArticleFontSize = 'normal' | 'large';
 
@@ -43,6 +44,16 @@ export function toSafeStringArray(arr: any): string[] {
     .filter(Boolean);
 }
 
+/**
+ * True when an item still carries a `description` that `content` already covers.
+ * The server derives `content` from `contentEncoded || content || description`
+ * (see server.ts), so for any feed that provides no `content:encoded` the two
+ * fields hold the exact same HTML — and the cache used to store it twice.
+ */
+function hasRedundantDescription(item: any): boolean {
+  return Boolean(toSafeString(item?.description) && toSafeString(item?.content).trim());
+}
+
 export function sanitizeFeedItem(item: any): FeedItem {
   if (!item || typeof item !== 'object') {
     return {
@@ -63,7 +74,11 @@ export function sanitizeFeedItem(item: any): FeedItem {
     author: toSafeString(item.author),
     content: toSafeString(item.content),
     contentSnippet: toSafeString(item.contentSnippet),
-    description: toSafeString(item.description),
+    // Drop the duplicate copy of the body: `content` alone covers every consumer
+    // (reader: `content || description`, card: `contentSnippet || description ||
+    // content`, search index: all three). JSON.stringify omits `undefined`, so
+    // this genuinely shrinks what gets persisted.
+    description: hasRedundantDescription(item) ? undefined : toSafeString(item.description),
     categories: toSafeStringArray(item.categories),
     feedTitle: toSafeString(item.feedTitle),
     feedUrl: toSafeString(item.feedUrl),
@@ -200,6 +215,18 @@ export async function fetchFeed(url: string, signal?: AbortSignal): Promise<Feed
           .trim()
           .slice(0, 280);
 
+        // Feed categories: RSS `<category>text</category>`, Atom
+        // `<category term="…"/>`. Deduplicated case-insensitively.
+        const categorySeen = new Set<string>();
+        const categories: string[] = [];
+        for (const catEl of Array.from(el.querySelectorAll('category'))) {
+          const value = (catEl.getAttribute('term') || catEl.textContent || '').trim();
+          const key = value.toLowerCase();
+          if (!value || categorySeen.has(key)) continue;
+          categorySeen.add(key);
+          categories.push(value);
+        }
+
         return {
           id: el.querySelector('guid, id')?.textContent || link || `client-${idx}-${Date.now()}`,
           title: title.trim(),
@@ -209,6 +236,7 @@ export async function fetchFeed(url: string, signal?: AbortSignal): Promise<Feed
           description,
           content,
           contentSnippet: cleanSnippet,
+          categories,
           imageUrl: imageUrl || undefined,
           feedTitle: channelTitle,
           feedUrl: trimmed,
@@ -453,14 +481,95 @@ export function setStoredCacheTtlMs(ms: number): void {
   }
 }
 
+/**
+ * How many feeds the cache may hold before the least recently refreshed ones are
+ * dropped. Was hard-coded to 30; it is now a Settings option defaulting to 100.
+ */
+export const DEFAULT_MAX_FEEDS = 100;
+
+/** Feed limits offered in Settings. The stored value is the `count` field. */
+export const MAX_FEEDS_OPTIONS: ReadonlyArray<{ label: string; count: number }> = [
+  { label: '30 feeds', count: 30 },
+  { label: '60 feeds', count: 60 },
+  { label: '100 feeds (default)', count: 100 },
+  { label: '200 feeds', count: 200 },
+];
+
+/**
+ * Feed limit configured by the user (Settings tab). Falls back to
+ * {@link DEFAULT_MAX_FEEDS} when unset or invalid.
+ */
+export function getStoredMaxFeeds(): number {
+  try {
+    const raw = localStorage.getItem(STORAGE_MAX_FEEDS_KEY);
+    const parsed = raw ? Number(raw) : NaN;
+    if (Number.isFinite(parsed) && parsed > 0) return Math.floor(parsed);
+    return DEFAULT_MAX_FEEDS;
+  } catch {
+    return DEFAULT_MAX_FEEDS;
+  }
+}
+
+export function setStoredMaxFeeds(count: number): void {
+  try {
+    if (Number.isFinite(count) && count > 0) {
+      localStorage.setItem(STORAGE_MAX_FEEDS_KEY, String(Math.floor(count)));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+/** Keep only the `maxFeeds` most recently refreshed entries. */
+function pruneToLimit(
+  cache: Record<string, CachedFeedEntry>,
+  maxFeeds: number
+): Record<string, CachedFeedEntry> {
+  const keys = Object.keys(cache);
+  if (keys.length <= maxFeeds) return cache;
+  const sortedKeys = keys.sort((a, b) => cache[b].updatedAt - cache[a].updatedAt);
+  const pruned: Record<string, CachedFeedEntry> = {};
+  for (const k of sortedKeys.slice(0, maxFeeds)) {
+    pruned[k] = cache[k];
+  }
+  return pruned;
+}
+
+/**
+ * Apply the configured feed limit to the stored cache straight away, so lowering
+ * it in Settings takes effect immediately instead of waiting for the next save.
+ * Returns the pruned cache (identical to the stored one when already within the
+ * limit, in which case nothing is written).
+ */
+export function applyMaxFeedsLimit(): Record<string, CachedFeedEntry> {
+  try {
+    const cache = getCachedFeeds();
+    const pruned = pruneToLimit(cache, getStoredMaxFeeds());
+    if (pruned === cache) return cache;
+    localStorage.setItem(STORAGE_FEEDS_CACHE_KEY, JSON.stringify(pruned));
+    return pruned;
+  } catch {
+    try {
+      return getCachedFeeds();
+    } catch {
+      return {};
+    }
+  }
+}
+
 export function getCachedFeeds(): Record<string, CachedFeedEntry> {
   try {
     const raw = localStorage.getItem(STORAGE_FEEDS_CACHE_KEY);
     const parsed = raw ? JSON.parse(raw) : {};
     const sanitized: Record<string, CachedFeedEntry> = {};
+    // Set when a stored item still carries the redundant `description` copy, so
+    // the compacted version is written back instead of waiting for a refresh.
+    let hasRedundantDescriptionItems = false;
     for (const [key, entry] of Object.entries(parsed)) {
       if (entry && typeof entry === 'object') {
         const castEntry = entry as CachedFeedEntry;
+        const rawItems = Array.isArray(castEntry.items) ? castEntry.items : [];
+        if (rawItems.some(hasRedundantDescription)) hasRedundantDescriptionItems = true;
         sanitized[key] = {
           ...castEntry,
           metadata: {
@@ -468,9 +577,7 @@ export function getCachedFeeds(): Record<string, CachedFeedEntry> {
             title: toSafeString(castEntry.metadata?.title, 'RSS Feed'),
             description: toSafeString(castEntry.metadata?.description),
           },
-          items: Array.isArray(castEntry.items)
-            ? castEntry.items.map(sanitizeFeedItem)
-            : [],
+          items: rawItems.map(sanitizeFeedItem),
         };
       }
     }
@@ -492,8 +599,14 @@ export function getCachedFeeds(): Record<string, CachedFeedEntry> {
       }
     }
 
-    // Persist the cleanup when duplicates were actually collapsed.
-    if (Object.keys(deduped).length !== Object.keys(sanitized).length) {
+    // Persist the cleanup when duplicates were collapsed, or when stored items
+    // still had a redundant `description` — the compaction must land on disk in a
+    // single write, because every save rewrites the whole cache and a cache over
+    // quota can only be brought back under it by shrinking all entries at once.
+    if (
+      Object.keys(deduped).length !== Object.keys(sanitized).length ||
+      hasRedundantDescriptionItems
+    ) {
       try {
         localStorage.setItem(STORAGE_FEEDS_CACHE_KEY, JSON.stringify(deduped));
       } catch {
@@ -563,7 +676,10 @@ export function saveFeedToCache(
       url: cacheKey,
       metadata,
       items: dedupeItemsByLink(items).map((it) => ({
-        ...it,
+        // The CORS-proxy fallback path (see fetchFeed) builds items without going
+        // through sanitizeFeedItem, so route them through it here to guarantee that
+        // what is persisted never carries the redundant `description` copy.
+        ...sanitizeFeedItem(it),
         feedTitle: it.feedTitle || metadata.title,
         // Always group items under their cache key so lookups (favicon, per-feed
         // filter) stay consistent even when the server normalized the URL.
@@ -573,17 +689,9 @@ export function saveFeedToCache(
       faviconUrl: getGoogleFaviconUrl(metadata?.link || cacheKey),
     };
 
-    // Cap cache at 30 feeds to stay performant
-    let working: Record<string, CachedFeedEntry> = cache;
-    const keys = Object.keys(cache);
-    if (keys.length > 30) {
-      const sortedKeys = keys.sort((a, b) => cache[b].updatedAt - cache[a].updatedAt);
-      const pruned: Record<string, CachedFeedEntry> = {};
-      for (const k of sortedKeys.slice(0, 30)) {
-        pruned[k] = cache[k];
-      }
-      working = pruned;
-    }
+    // Cap the cache so it stays performant: keep the most recently refreshed
+    // feeds and drop the rest. The limit is configurable in Settings.
+    const working = pruneToLimit(cache, getStoredMaxFeeds());
 
     if (persist(working)) return working;
 

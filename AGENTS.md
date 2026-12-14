@@ -40,7 +40,7 @@ RSS/Atom reader: React 19 + Vite SPA, single-file Fastify backend. Use **bun** f
 
 - `dev-notes/todo.md` is in French and holds the hard-won rationale for the Cloudflare/UA fix, image handling, and performance work. Check it before changing related code.
 - `README.md` documents the `?rss=` extension/bookmarklet flow and the feed URL examples; the `bun` vs `npm` commands above supersede its `npm` examples.
-- `google-news-url-decoder.d.ts` provides ambient types for that untyped dependency — keep it in sync if its usage changes.
+- `src/types/google-news-url-decoder.d.ts` provides ambient types for that untyped dependency — keep it in sync if its usage changes.
 
 Read: dev-notes\coding-standards.md 
 Read: dev-notes\karpathy-guidelines.md

@@ -14,7 +14,7 @@ A modern, fast and clean RSS and Atom feed reader, built for comfortable reading
 - **Settings dialog**: The **Settings** button in the sidebar footer opens a tabbed dialog — **Settings** (cache duration) and **Extension** (the current feed's Chrome extension URL, the bookmarklet and the extension snippets).
 - **Compact URL bar**: The URL field, the icon-only **Load** button and the **Refresh** button share a single row.
 
-### 📚 Aggregated "ALL Feeds" view
+### 📚 Aggregated "TODAY" view
 - **In-memory combined feeds**: Collects and deduplicates every RSS feed you visit during your session.
 - **Chronological sort**: Articles are sorted newest first, across all sources.
 - **20-article pagination**: Shows 20 articles initially with *"Load 20 more"*, *"Show all"* and *"Reset to 20"* buttons.
@@ -22,7 +22,7 @@ A modern, fast and clean RSS and Atom feed reader, built for comfortable reading
 - **Loaded Feeds list**: Shows every feed currently held in memory with its article count and cache age. A search box filters the list, and hovering a feed reveals a **✕** to remove it from memory and `localStorage`; **Delete All** empties the whole cache after a confirmation dialog.
 - **Per-feed filter & bulk refresh**: A searchable combo box filters the aggregated list down to a single feed (type to find a feed by title or URL), and **Refresh all** re-fetches every in-memory feed from its source at once. When a single feed is open in the **Feed** view, a floating refresh button (icon only) reloads just that feed.
 
-> 💡 **Tip — search across everything:** When **ALL Feeds** is showing every in-memory feed, the search bar queries the **entire combined list at once** — every article from every loaded feed, merged and deduplicated. This makes it great for precise research: even very specific or unexpected keywords can surface matching articles across all your sources. Keep in mind this cross-feed search only covers feeds currently in memory, so load (or **Refresh all**) the feeds you want to search through first.
+> 💡 **Tip — search across everything:** When **TODAY** is showing every in-memory feed, the search bar queries the **entire combined list at once** — every article from every loaded feed, merged and deduplicated. This makes it great for precise research: even very specific or unexpected keywords can surface matching articles across all your sources. Keep in mind this cross-feed search only covers feeds currently in memory, so load (or **Refresh all**) the feeds you want to search through first.
 
 ### ⚡ Smart configurable cache
 - **Per-feed cache**: Every feed you load (metadata + articles) is stored in `localStorage`, keyed by its URL, so it survives page reloads.
@@ -51,7 +51,7 @@ A modern, fast and clean RSS and Atom feed reader, built for comfortable reading
 ### 💾 Bookmarks & local history
 - **Bookmarks**: Save your favorite articles locally to find them again at any time.
 - **Recent history**: Quick access to the last feeds you visited, with the ability to remove them.
-- **Live search**: Instant filtering by keyword, title or author in the active feed or in "ALL Feeds".
+- **Live search**: Instant filtering by keyword, title or author in the active feed or in "TODAY".
 
 ---
 
@@ -117,7 +117,7 @@ http://localhost:3008/?rss=https://nytimes.com
 ```
 The reader fetches and displays the feed automatically. This works with any feed URL (RSS, Atom or RDF), for example `https://news.ycombinator.com/rss`.
 
-Append `?view=all` to reopen directly on the aggregated **ALL Feeds** view (the underlying feed is resolved from history/cache):
+Append `?view=all` to reopen directly on the aggregated **TODAY** view (the underlying feed is resolved from history/cache):
 ```text
 http://localhost:3008/?view=all
 ```
@@ -221,7 +221,7 @@ https://www.youtube.com/feeds/videos.xml?playlist_id=PLxxxxxxxxxxxxxxxx
 
 ### 📰 Preloaded tech feeds
 
-The **ALL Feeds** view ships with a one-click sample pack (The Verge, Ars Technica, Hacker News, GitHub Blog) so you can start exploring right away.
+The **TODAY** view ships with a one-click sample pack (The Verge, Ars Technica, Hacker News, GitHub Blog) so you can start exploring right away.
 
 ### ✍️ Medium tags
 

@@ -25,6 +25,7 @@ import {
   Layers,
   Sparkles,
   Info,
+  Folder,
 } from 'lucide-react';
 import { FeedItem, FeedMetadata, FeedResponse } from './types';
 import { PRESET_FEEDS } from './data/presets';
@@ -56,7 +57,22 @@ import {
   getGoogleFaviconUrl,
   getStoredCacheTtlMs,
   setStoredCacheTtlMs,
+  getStoredMaxFeeds,
+  setStoredMaxFeeds,
+  applyMaxFeedsLimit,
+  normalizeFeedUrl,
 } from './services/rssService';
+import {
+  FeedCategory,
+  FeedCategoryMap,
+  ensureCategory,
+  getCategories,
+  getFeedCategoryMap,
+  deleteCategory,
+  renameCategory,
+  seedDefaultCategory,
+  setFeedCategoryIds,
+} from './services/categoriesService';
 import { Sidebar } from './components/Sidebar';
 import { FeedItemCard } from './components/FeedItemCard';
 import { FeedFavicon } from './components/FeedFavicon';
@@ -64,9 +80,15 @@ import { ArticleReaderView } from './components/ArticleReaderView';
 import { SettingsModal } from './components/SettingsModal';
 import { FeedFilterCombobox } from './components/FeedFilterCombobox';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { CategoryDialog } from './components/CategoryDialog';
+import { FeedHeaderActions } from './components/FeedHeaderActions';
 
 // Number of articles to display at a time
 const PAGE_SIZE = 20;
+
+// Prefix used in `allFeedsFilter` to scope the aggregated view to a category.
+// A plain value is either 'all' or a single feed URL.
+const CATEGORY_FILTER_PREFIX = 'category:';
 
 // Bulk refreshes (Refresh all / background revalidation) fan out over many
 // hosts at once; a full parallel burst is exactly what trips YouTube/Google
@@ -169,6 +191,22 @@ export default function App() {
     getCachedFeeds()
   );
 
+  // User-created categories (folders) and the feed → categories assignments.
+  const [categories, setCategories] = useState<FeedCategory[]>(() => {
+    // Brand-new install: open on a "News" category that already holds the
+    // default sample feed (The Verge). Must run before the map below is read.
+    seedDefaultCategory(PRESET_FEEDS[0].url);
+    return getCategories();
+  });
+  const [feedCategories, setFeedCategories] = useState<FeedCategoryMap>(() =>
+    getFeedCategoryMap()
+  );
+  // Feed being followed or moved: drives the category dialog.
+  const [categoryDialog, setCategoryDialog] = useState<{
+    mode: 'follow' | 'move';
+    feedUrl: string;
+  } | null>(null);
+
   // Refs kept in sync so loadFeed can stay a stable callback without stale closures.
   const cachedFeedsRef = useRef<Record<string, CachedFeedEntry>>(cachedFeeds);
   const loadRequestRef = useRef<number>(0);
@@ -220,6 +258,18 @@ export default function App() {
   const handleCacheTtlChange = useCallback((ttlMs: number) => {
     setCacheTtlMs(ttlMs);
     setStoredCacheTtlMs(ttlMs);
+  }, []);
+
+  // Feed cache limit (Settings): how many feeds the cache keeps before the least
+  // recently refreshed ones are dropped. Persisted in localStorage.
+  const [maxFeeds, setMaxFeeds] = useState<number>(() => getStoredMaxFeeds());
+
+  const handleMaxFeedsChange = useCallback((count: number) => {
+    setMaxFeeds(count);
+    setStoredMaxFeeds(count);
+    // Apply the new limit at once: a lowered limit must not wait for the next
+    // save to take effect, and the panel list has to reflect what was dropped.
+    setCachedFeeds({ ...applyMaxFeedsLimit() });
   }, []);
 
   // Pagination state: show 20 at a time by default
@@ -557,19 +607,122 @@ export default function App() {
     [handleSelectFeed]
   );
 
+  // Open a category: the aggregated articles of every feed followed into it.
+  const handleSelectCategory = useCallback(
+    (categoryId: string) => {
+      handleTabChange('all-feeds');
+      setAllFeedsFilter(`${CATEGORY_FILTER_PREFIX}${categoryId}`);
+    },
+    [handleTabChange]
+  );
+
+  // Create a category from the side panel's "New category" field.
+  const handleCreateCategory = useCallback((name: string) => {
+    setCategories(ensureCategory(name).categories);
+  }, []);
+
+  // Apply the category dialog: save the checked categories and create every new
+  // name in the same step — the typed one and the feed's suggested categories
+  // the user checked.
+  const handleSaveFeedCategories = useCallback(
+    (feedUrl: string, categoryIds: string[], newCategoryNames?: string[]) => {
+      let nextIds = categoryIds;
+      let updatedCategories: FeedCategory[] | null = null;
+      for (const name of newCategoryNames ?? []) {
+        const result = ensureCategory(name);
+        updatedCategories = result.categories;
+        if (result.category) nextIds = [...nextIds, result.category.id];
+      }
+      if (updatedCategories) setCategories(updatedCategories);
+      setFeedCategories(setFeedCategoryIds(feedUrl, Array.from(new Set(nextIds))));
+    },
+    []
+  );
+
+  // Categories published by the feed itself (`<category term="…">` in the RSS/
+  // Atom it serves), collected from its cached articles and offered as
+  // suggestions in the Follow / Move dialog.
+  const categoryDialogSuggestions = useMemo(() => {
+    const feedUrl = categoryDialog?.feedUrl;
+    if (!feedUrl) return [];
+    const terms: string[] = [];
+    for (const item of cachedFeeds[feedUrl]?.items ?? []) {
+      for (const term of item.categories ?? []) {
+        const trimmed = term.trim();
+        if (trimmed) terms.push(trimmed);
+      }
+    }
+    return terms;
+  }, [categoryDialog, cachedFeeds]);
+
   // All items currently cached in memory, merged and sorted by date (newest first)
   const allCachedItems = useMemo(() => {
     return getAllCachedItemsSorted(cachedFeeds);
   }, [cachedFeeds]);
+
+  // Feed currently displayed, resolved to its cache key (any URL spelling).
+  const activeCacheKey = useMemo(
+    () => (activeUrl ? findCachedFeedKey(activeUrl, cachedFeeds) : null),
+    [activeUrl, cachedFeeds]
+  );
+
+  // Category currently displayed in the aggregated view (null = TODAY).
+  const activeCategoryId =
+    activeTab === 'all-feeds' && allFeedsFilter.startsWith(CATEGORY_FILTER_PREFIX)
+      ? allFeedsFilter.slice(CATEGORY_FILTER_PREFIX.length)
+      : null;
+  const activeCategory = activeCategoryId
+    ? categories.find((category) => category.id === activeCategoryId) ?? null
+    : null;
+  const activeFeedCategoryIds = activeCacheKey
+    ? feedCategories[normalizeFeedUrl(activeCacheKey)] ?? []
+    : [];
+  const activeFeedCategoryNames = activeFeedCategoryIds
+    .map((id) => categories.find((category) => category.id === id)?.name)
+    .filter((name): name is string => Boolean(name));
+
+  // Cache keys of the feeds followed into the displayed category (null outside categories).
+  const activeCategoryFeedUrls = useMemo(() => {
+    if (!activeCategoryId) return null;
+    return Object.keys(cachedFeeds).filter((key) =>
+      (feedCategories[normalizeFeedUrl(key)] ?? []).includes(activeCategoryId)
+    );
+  }, [cachedFeeds, feedCategories, activeCategoryId]);
+
+  // Rename a category from the side panel's edit button.
+  const handleRenameCategory = useCallback((categoryId: string, name: string) => {
+    setCategories(renameCategory(categoryId, name));
+  }, []);
+
+  // Delete a category only: its feeds stay in memory and simply lose this
+  // category, falling back to Uncategorized if it was their only one.
+  const handleDeleteCategory = useCallback(
+    (categoryId: string) => {
+      const result = deleteCategory(categoryId);
+      setCategories(result.categories);
+      setFeedCategories(result.feedCategories);
+      // If the deleted category was open, land back on TODAY instead of a
+      // now-category-less filtered view.
+      if (activeCategoryId === categoryId) {
+        handleTabChange('all-feeds');
+      }
+    },
+    [activeCategoryId, handleTabChange]
+  );
 
   // Reset pagination to 20 whenever activeTab, search, mediaFilter, feed filter or activeUrl changes
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
   }, [activeTab, searchTerm, mediaFilter, allFeedsFilter, activeUrl]);
 
-  // If the feed selected in the ALL Feeds filter is removed, fall back to "all"
+  // If the feed selected in the TODAY filter is removed, fall back to "all".
+  // A category filter is not a cache key, so it is left alone here.
   useEffect(() => {
-    if (allFeedsFilter !== 'all' && !cachedFeeds[allFeedsFilter]) {
+    if (
+      allFeedsFilter !== 'all' &&
+      !allFeedsFilter.startsWith(CATEGORY_FILTER_PREFIX) &&
+      !cachedFeeds[allFeedsFilter]
+    ) {
       setAllFeedsFilter('all');
     }
   }, [cachedFeeds, allFeedsFilter]);
@@ -619,7 +772,7 @@ export default function App() {
   // ~1 req/min spacing Reddit enforces. The display is refreshed after each
   // stage so nothing ever blocks on Reddit.
   const runBulkRefresh = useCallback(
-    async (urls: string[]): Promise<{ updated: number; failedUrls: string[] }> => {
+    async (urls: string[]): Promise<{ updated: number; unsaved: number; failedUrls: string[] }> => {
       const redditUrls = urls.filter(isRedditFeedUrl);
       const otherUrls = urls.filter((u) => !isRedditFeedUrl(u));
       setRefreshProgress({ done: 0, total: urls.length });
@@ -629,10 +782,15 @@ export default function App() {
         );
 
       let updated = 0;
+      let unsaved = 0;
       const failedUrls: string[] = [];
       const apply = (outcome: BulkRefreshOutcome) => {
         if (outcome.ok) {
           saveFeedToCache(outcome.url, outcome.res.metadata, outcome.res.items);
+          // Consume the persist flag per feed so the reported count reflects what
+          // actually reached local storage: an in-memory refresh that failed to
+          // persist is gone at the next reload and must not read as a success.
+          if (consumeCachePersistFailed()) unsaved += 1;
           updated += 1;
         } else {
           failedUrls.push(outcome.url);
@@ -665,19 +823,20 @@ export default function App() {
         }
       }
 
-      return { updated, failedUrls };
+      return { updated, unsaved, failedUrls };
     },
     []
   );
 
-  // Re-fetch every feed currently held in memory from its source and refresh the cache.
-  const handleRefreshAllFeeds = useCallback(async () => {
-    const urls = Object.keys(cachedFeedsRef.current);
+  // Re-fetch feeds from their source and refresh the cache. `onlyUrls` scopes
+  // the refresh (category view); omitted = every feed currently in memory.
+  const handleRefreshAllFeeds = useCallback(async (onlyUrls?: string[]) => {
+    const urls = onlyUrls ?? Object.keys(cachedFeedsRef.current);
     if (urls.length === 0 || isRefreshingAll) return;
 
     setIsRefreshingAll(true);
     try {
-      const { updated, failedUrls } = await runBulkRefresh(urls);
+      const { updated, unsaved, failedUrls } = await runBulkRefresh(urls);
 
       const refreshed = getCachedFeeds();
       setCachedFeeds(refreshed);
@@ -691,10 +850,10 @@ export default function App() {
 
       setNotice({
         id: Date.now(),
-        text: consumeCachePersistFailed()
-          ? `Refresh finished: ${updated} updated, ${failedUrls.length} failed. Local storage is full — delete unused feeds to persist changes.`
+        text: unsaved > 0
+          ? `Refresh finished: ${updated} refreshed, ${unsaved} not saved. Local storage is full — delete unused feeds to persist changes.`
           : failedUrls.length === 0
-          ? `All feeds refreshed: ${updated} feed(s) updated.`
+          ? `${onlyUrls ? 'Feeds' : 'All feeds'} refreshed: ${updated} feed(s) updated.`
           : `Refresh finished: ${updated} updated, ${failedUrls.length} failed (${formatFailedFeedNames(failedUrls)}).`,
       });
     } finally {
@@ -718,13 +877,13 @@ export default function App() {
 
     setIsRefreshingAll(true);
     try {
-      const { updated, failedUrls } = await runBulkRefresh(staleUrls);
+      const { updated, unsaved, failedUrls } = await runBulkRefresh(staleUrls);
 
       if (updated > 0) setCachedFeeds({ ...getCachedFeeds() });
       setNotice({
         id: Date.now(),
-        text: consumeCachePersistFailed()
-          ? `Background refresh finished: ${updated} updated, ${failedUrls.length} failed. Local storage is full — delete unused feeds to persist changes.`
+        text: unsaved > 0
+          ? `Background refresh finished: ${updated} refreshed, ${unsaved} not saved. Local storage is full — delete unused feeds to persist changes.`
           : failedUrls.length === 0
           ? `Background refresh complete: ${updated} feed(s) updated.`
           : `Background refresh finished: ${updated} updated, ${failedUrls.length} failed (${formatFailedFeedNames(failedUrls)}).`,
@@ -740,6 +899,8 @@ export default function App() {
     (url: string) => {
       const updatedCache = removeFeedFromCache(url);
       setCachedFeeds({ ...updatedCache });
+      // Drop the feed's category assignments too, so no orphan mapping lingers.
+      setFeedCategories(setFeedCategoryIds(url, []));
 
       const updatedHistory = removeFromHistory(url);
       setHistory(updatedHistory);
@@ -763,10 +924,14 @@ export default function App() {
         ? allCachedItems
         : items;
 
-    // ALL Feeds: optionally narrow the aggregated list to a single feed
-    if (activeTab === 'all-feeds' && allFeedsFilter !== 'all') {
-      list = list.filter((item) => (item.feedUrl || '') === allFeedsFilter);
-    }
+  // TODAY / category view: optionally narrow the aggregated list to a single
+  // feed, or to the feeds followed into the displayed category.
+  if (activeTab === 'all-feeds' && activeCategoryId) {
+    const memberKeys = new Set((activeCategoryFeedUrls ?? []).map(normalizeFeedUrl));
+    list = list.filter((item) => memberKeys.has(normalizeFeedUrl(item.feedUrl || '')));
+  } else if (activeTab === 'all-feeds' && allFeedsFilter !== 'all') {
+    list = list.filter((item) => (item.feedUrl || '') === allFeedsFilter);
+  }
 
     if (searchTerm.trim()) {
       const normalizedQuery = normalizeText(searchTerm.trim());
@@ -801,7 +966,17 @@ export default function App() {
     // from both a publisher feed and an aggregator with a different item id), so
     // one article never shows up twice in a list.
     return dedupeItemsByLink(list);
-  }, [activeTab, favorites, allCachedItems, items, searchTerm, mediaFilter, allFeedsFilter]);
+  }, [
+    activeTab,
+    favorites,
+    allCachedItems,
+    items,
+    searchTerm,
+    mediaFilter,
+    allFeedsFilter,
+    activeCategoryId,
+    activeCategoryFeedUrls,
+  ]);
 
   // 20-at-a-time paginated list of items for the grid/cards view
   const paginatedItems = useMemo(() => {
@@ -871,6 +1046,17 @@ export default function App() {
     }
   }, [metadata, activeUrl, inputUrl]);
 
+  // Clicking a tag in the reader searches that tag across ALL Feeds.
+  const handleTagSearch = useCallback(
+    (tag: string) => {
+      const label = tag.trim();
+      if (!label) return;
+      setSearchTerm(label);
+      handleTabChange('all-feeds');
+    },
+    [handleTabChange]
+  );
+
   // Next & Previous Navigation
   const handleNextArticle = useCallback(() => {
     if (currentArticleIndex >= 0 && currentArticleIndex < displayedItems.length - 1) {
@@ -899,6 +1085,8 @@ export default function App() {
     const viewParam = searchParams.get('view');
 
     let initialUrl = '';
+    // True when there is no feed to restore: the reader then opens on TODAY.
+    let isFirstRun = false;
 
     if (rssParam && rssParam.trim()) {
       const url = rssParam.trim();
@@ -934,10 +1122,16 @@ export default function App() {
         }
       }
       const targetUrl = restoreUrl || PRESET_FEEDS[0].url; // The Verge
-      setInputUrl(targetUrl);
-      // When reloading on ?view=all, keep the URL untouched so the ALL Feeds
-      // tab survives the refresh; otherwise rewrite it with ?rss=.
-      loadFeed(targetUrl, viewParam !== 'all');
+      // Nothing to restore = first run (or a fully cleared cache): the reader
+      // opens on TODAY, the aggregated view, instead of the single sample feed
+      // (see handleTabChange below). The feed is loaded without rewriting the
+      // URL and still feeds the TODAY list through the cache.
+      isFirstRun = !restoreUrl;
+      if (!isFirstRun) setInputUrl(targetUrl);
+      // When reloading on ?view=all (or on first run, which lands on TODAY),
+      // keep the URL untouched so the TODAY tab survives the refresh; otherwise
+      // rewrite it with ?rss=.
+      loadFeed(targetUrl, viewParam !== 'all' && !isFirstRun);
       initialUrl = targetUrl;
     }
 
@@ -948,8 +1142,13 @@ export default function App() {
       revalidateStaleFeeds(initialUrl);
     }
 
-    // ?view=all bookmarks the ALL Feeds tab: restore it after a reload.
-    if (viewParam === 'all') {
+    // ?view=all bookmarks the TODAY tab: restore it after a reload. A fresh
+    // install also opens on TODAY (handleTabChange bookmarks the view in the
+    // URL), so the seeded sample feed shows up aggregated rather than opened
+    // as its own feed.
+    if (isFirstRun) {
+      handleTabChange('all-feeds');
+    } else if (viewParam === 'all') {
       setActiveTab('all-feeds');
       setAllFeedsFilter('all');
     }
@@ -1001,7 +1200,7 @@ export default function App() {
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [loadFeed, revalidateStaleFeeds]);
+  }, [loadFeed, revalidateStaleFeeds, handleTabChange]);
 
   // Handle Favorites toggle. Stable identity matters: FeedItemCard is memoized
   // and receives this handler, so a new function per render would defeat it.
@@ -1052,6 +1251,13 @@ export default function App() {
         onClearCache={handleClearCache}
         onRemoveFeed={handleRemoveFeedFromCache}
         onPreloadSamples={handlePreloadSamples}
+        categories={categories}
+        feedCategories={feedCategories}
+        activeCategoryId={activeCategoryId}
+        onSelectCategory={handleSelectCategory}
+        onCreateCategory={handleCreateCategory}
+        onRenameCategory={handleRenameCategory}
+        onDeleteCategory={handleDeleteCategory}
         className="hidden md:flex"
       />
 
@@ -1088,7 +1294,14 @@ export default function App() {
             onClearCache={handleClearCache}
             onRemoveFeed={handleRemoveFeedFromCache}
             onPreloadSamples={handlePreloadSamples}
-            className="relative z-50 w-80 h-full"
+            categories={categories}
+            feedCategories={feedCategories}
+            activeCategoryId={activeCategoryId}
+            onSelectCategory={handleSelectCategory}
+            onCreateCategory={handleCreateCategory}
+            onRenameCategory={handleRenameCategory}
+            onDeleteCategory={handleDeleteCategory}
+            className="relative z-50 w-72 h-full"
             onCloseMobile={() => setIsMobileSidebarOpen(false)}
           />
         </div>
@@ -1126,6 +1339,7 @@ export default function App() {
               totalCount={displayedItems.length}
               fontSize={fontSize}
               onFontSizeChange={handleFontSizeChange}
+              onTagSearch={handleTagSearch}
             />
           </ErrorBoundary>
         )}
@@ -1134,7 +1348,7 @@ export default function App() {
             {/* Top Navigation Bar */}
             <header
               id="main-header"
-              className="h-16 flex-shrink-0 border-b border-zinc-200 dark:border-zinc-800/80 px-4 sm:px-6 flex items-center justify-between gap-3 bg-white/80 dark:bg-zinc-900/60 backdrop-blur-md sticky top-0 z-10"
+              className="h-16 flex-shrink-0 border-b border-zinc-200 dark:border-zinc-800/80 px-4 sm:px-6 flex items-center justify-between gap-3 bg-white/80 dark:bg-zinc-900/60 backdrop-blur-md sticky top-0 z-20"
             >
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <button
@@ -1150,18 +1364,23 @@ export default function App() {
                   <div className="flex items-center gap-2">
                     {activeTab === 'feed' && activeUrl && (
                       <FeedFavicon
-                        faviconUrl={cachedFeeds[activeUrl]?.faviconUrl ?? null}
+                        faviconUrl={
+                          (activeCacheKey ? cachedFeeds[activeCacheKey]?.faviconUrl : null) ?? null
+                        }
                         className="w-4 h-4 sm:w-5 sm:h-5"
                       />
                     )}
-                    {activeTab === 'all-feeds' && (
-                      <Rss className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0 text-zinc-700 dark:text-white" />
-                    )}
+                    {activeTab === 'all-feeds' &&
+                      (activeCategory ? (
+                        <Folder className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0 text-amber-500" />
+                      ) : (
+                        <Rss className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0 text-zinc-700 dark:text-white" />
+                      ))}
                     <h1 className="text-base sm:text-lg font-bold text-zinc-900 dark:text-zinc-100 truncate">
                       {activeTab === 'favorites'
                         ? 'Bookmarked Articles'
                         : activeTab === 'all-feeds'
-                        ? 'ALL Feeds'
+                        ? activeCategory?.name ?? 'TODAY'
                         : metadata?.title || 'RSS Feed Reader'}
                     </h1>
                     {activeTab === 'feed' && metadata?.itemCount !== undefined && (
@@ -1172,13 +1391,23 @@ export default function App() {
                     )}
                     {activeTab === 'all-feeds' && (
                       <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-400 hidden sm:inline-block flex-shrink-0">
-                        {displayedItems.length} articles • {Object.keys(cachedFeeds).length} feeds
+                        {displayedItems.length} articles •{' '}
+                        {activeCategory
+                          ? activeCategoryFeedUrls?.length ?? 0
+                          : Object.keys(cachedFeeds).length}{' '}
+                        feeds
                       </span>
                     )}
                   </div>
                   {activeTab === 'all-feeds' ? (
                     <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 truncate">
-                      <span>All in-memory RSS feeds sorted chronologically (newest first) • 20 at a time</span>
+                      <span>
+                        {activeCategory
+                          ? `Articles from ${
+                              activeCategoryFeedUrls?.length ?? 0
+                            } feed(s) in this category, newest first • 20 at a time`
+                          : 'All in-memory RSS feeds sorted chronologically (newest first) • 20 at a time'}
+                      </span>
                     </div>
                   ) : activeUrl && activeTab !== 'favorites' ? (
                     <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 truncate">
@@ -1207,7 +1436,9 @@ export default function App() {
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   placeholder={
-                    activeTab === 'all-feeds'
+                    activeCategoryId
+                      ? 'Search this category...'
+                      : activeTab === 'all-feeds'
                       ? 'Search all in-memory feeds...'
                       : 'Search articles...'
                   }
@@ -1225,18 +1456,24 @@ export default function App() {
                 )}
               </div>
 
-              {/* Action Controls: ALL Feeds, Media Filter, View Switcher, Share */}
+              {/* Action Controls: TODAY, Media Filter, View Switcher, Share, Feed actions */}
               <div className="flex items-center gap-2 flex-shrink-0">
-                {/* ALL Feeds Tooltip Button */}
+                {/* TODAY Tooltip Button */}
                 <div className="relative group">
                   <button
                     type="button"
                     onClick={() => {
-                      // Entering ALL Feeds always starts from the full list.
-                      handleTabChange(activeTab === 'all-feeds' ? 'feed' : 'all-feeds');
+                      if (activeTab !== 'all-feeds') {
+                        handleTabChange('all-feeds');
+                      } else if (activeCategoryId) {
+                        // From a category, TODAY goes back to the full merged list.
+                        setAllFeedsFilter('all');
+                      } else {
+                        handleTabChange('feed');
+                      }
                     }}
-                    title="ALL Feeds"
-                    aria-label="ALL Feeds"
+                    title="TODAY"
+                    aria-label="TODAY"
                     className={`p-2 rounded-lg text-xs font-semibold border flex items-center gap-1.5 transition-all shadow-xs ${
                       activeTab === 'all-feeds'
                         ? 'bg-amber-500 text-zinc-950 border-amber-400 font-bold ring-2 ring-amber-500/30'
@@ -1244,7 +1481,7 @@ export default function App() {
                     }`}
                   >
                     <Newspaper className="w-3.5 h-3.5" />
-                    <span className="hidden md:inline">ALL Feeds</span>
+                    <span className="hidden md:inline">TODAY</span>
                     {Object.keys(cachedFeeds).length > 0 && (
                       <span
                         className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
@@ -1261,7 +1498,7 @@ export default function App() {
                   {/* Floating visual tooltip */}
                   <div className="absolute right-0 top-full mt-2 hidden group-hover:flex flex-col items-end z-50 pointer-events-none">
                     <div className="bg-zinc-900 text-white text-[11px] font-medium py-1.5 px-3 rounded-md shadow-xl border border-zinc-700 whitespace-nowrap">
-                      ALL Feeds • All RSS in memory sorted by date (20 at a time)
+                      TODAY • All RSS in memory sorted by date (20 at a time)
                     </div>
                   </div>
                 </div>
@@ -1332,6 +1569,18 @@ export default function App() {
                     </>
                   )}
                 </button>
+
+                {/* Follow / Move-to-category actions of the open feed */}
+                {activeTab === 'feed' && activeCacheKey && (
+                  <FeedHeaderActions
+                    isFollowed={activeFeedCategoryIds.length > 0}
+                    categoryNames={activeFeedCategoryNames}
+                    onFollow={() =>
+                      setCategoryDialog({ mode: 'follow', feedUrl: activeCacheKey })
+                    }
+                    onMove={() => setCategoryDialog({ mode: 'move', feedUrl: activeCacheKey })}
+                  />
+                )}
               </div>
             </header>
 
@@ -1366,7 +1615,7 @@ export default function App() {
                 disabled={isLoading}
                 title="Refresh this feed from source"
                 aria-label="Refresh this feed from source"
-                className="absolute top-20 right-4 sm:right-6 z-30 inline-flex items-center justify-center p-2.5 rounded-full bg-amber-500 hover:bg-amber-600 disabled:opacity-60 disabled:cursor-not-allowed text-zinc-950 shadow-lg shadow-amber-500/20 transition-colors cursor-pointer"
+                className="absolute top-20 right-4 sm:right-6 z-10 inline-flex items-center justify-center p-2.5 rounded-full bg-amber-500 hover:bg-amber-600 disabled:opacity-60 disabled:cursor-not-allowed text-zinc-950 shadow-lg shadow-amber-500/20 transition-colors cursor-pointer"
               >
                 <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
               </button>
@@ -1485,7 +1734,9 @@ export default function App() {
                           ? 'No bookmarked articles yet'
                           : activeTab === 'all-feeds'
                           ? allFeedsFilter !== 'all'
-                            ? 'No articles in this feed'
+                            ? activeCategory
+                              ? 'No articles in this category'
+                              : 'No articles in this feed'
                             : 'No feeds loaded in memory yet'
                           : 'No articles found in this feed'}
                       </h3>
@@ -1494,8 +1745,10 @@ export default function App() {
                           ? `No results for "${searchTerm}". Try checking your spelling or clear the filter.`
                           : activeTab === 'all-feeds'
                           ? allFeedsFilter !== 'all'
-                            ? 'This feed has no matching articles, or its content was removed. Show all feeds to keep browsing.'
-                            : 'Load any RSS feeds from the sidebar or click below to preload sample feeds into memory.'
+                            ? activeCategory
+                              ? 'Add feeds to this category to see their articles here, or go back to TODAY.'
+                              : 'This feed has no matching articles, or its content was removed. Show all feeds to keep browsing.'
+                            : 'Load any RSS feeds from the sidebar (Add Sources) or click below to preload sample feeds into memory.'
                           : 'Select a feed from the left panel or enter a custom RSS URL to get started.'}
                       </p>
                     </div>
@@ -1514,7 +1767,7 @@ export default function App() {
                         className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-zinc-950 text-xs font-bold transition-colors inline-flex items-center gap-1.5 shadow-xs"
                       >
                         <Newspaper className="w-3.5 h-3.5" />
-                        <span>Show all feeds</span>
+                        <span>{activeCategory ? 'Back to TODAY' : 'Show all feeds'}</span>
                       </button>
                     ) : activeTab === 'all-feeds' ? (
                       <button
@@ -1529,42 +1782,62 @@ export default function App() {
                   </div>
                 )}
 
-                {/* ALL Feeds Info Banner (when viewing in-memory aggregation) */}
+                {/* TODAY / category info banner (in-memory aggregation) */}
                 {!isLoading && activeTab === 'all-feeds' && displayedItems.length > 0 && (
                   <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-zinc-700 dark:text-zinc-200">
                       <span className="p-1 rounded-md bg-amber-500/20 text-amber-500">
-                        <Newspaper className="w-3.5 h-3.5" />
+                        {activeCategory ? (
+                          <Folder className="w-3.5 h-3.5" />
+                        ) : (
+                          <Newspaper className="w-3.5 h-3.5" />
+                        )}
                       </span>
                       <span>
-                        Displaying <strong>{displayedItems.length}</strong>{' '}
-                        {allFeedsFilter !== 'all' ? 'article(s) from this feed' : 'articles merged from'}{' '}
-                        {allFeedsFilter === 'all' && (
+                        {activeCategory ? (
                           <>
-                            <strong>{Object.keys(cachedFeeds).length}</strong> feed(s) in memory, sorted by publication date.
+                            Displaying <strong>{displayedItems.length}</strong> article(s) from the{' '}
+                            <strong>{activeCategoryFeedUrls?.length ?? 0}</strong> feed(s) in{' '}
+                            <strong>{activeCategory.name}</strong>.
+                          </>
+                        ) : (
+                          <>
+                            Displaying <strong>{displayedItems.length}</strong>{' '}
+                            {allFeedsFilter !== 'all' ? 'article(s) from this feed' : 'articles merged from'}{' '}
+                            {allFeedsFilter === 'all' && (
+                              <>
+                                <strong>{Object.keys(cachedFeeds).length}</strong> feed(s) in memory, sorted by publication date.
+                              </>
+                            )}
                           </>
                         )}
                       </span>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-                      <FeedFilterCombobox
-                        feeds={Object.values(cachedFeeds)}
-                        value={allFeedsFilter}
-                        onChange={setAllFeedsFilter}
-                      />
+                      {!activeCategory && (
+                        <FeedFilterCombobox
+                          feeds={Object.values(cachedFeeds)}
+                          value={allFeedsFilter}
+                          onChange={setAllFeedsFilter}
+                        />
+                      )}
 
                       <button
                         type="button"
-                        onClick={handleRefreshAllFeeds}
+                        onClick={() => handleRefreshAllFeeds(activeCategoryFeedUrls ?? undefined)}
                         disabled={isRefreshingAll}
                         className="inline-flex items-center justify-center p-1 rounded-md bg-amber-500 hover:bg-amber-600 disabled:opacity-60 disabled:cursor-not-allowed text-zinc-950 transition-colors cursor-pointer"
                         title={
                           isRefreshingAll && refreshProgress
                             ? `Refreshing feeds… ${refreshProgress.done}/${refreshProgress.total}`
+                            : activeCategory
+                            ? 'Refresh the feeds in this category'
                             : 'Refresh all feeds from source'
                         }
-                        aria-label="Refresh all feeds from source"
+                        aria-label={
+                          activeCategory ? 'Refresh the feeds in this category' : 'Refresh all feeds from source'
+                        }
                       >
                         <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingAll ? 'animate-spin' : ''}`} />
                       </button>
@@ -1690,6 +1963,35 @@ export default function App() {
         currentFeedUrl={activeUrl || inputUrl}
         cacheTtlMs={cacheTtlMs}
         onCacheTtlChange={handleCacheTtlChange}
+        maxFeeds={maxFeeds}
+        onMaxFeedsChange={handleMaxFeedsChange}
+      />
+
+      {/* Follow / Move-to-category dialog of the open feed */}
+      <CategoryDialog
+        isOpen={categoryDialog !== null}
+        mode={categoryDialog?.mode ?? 'follow'}
+        feedTitle={
+          categoryDialog
+            ? cachedFeeds[categoryDialog.feedUrl]?.metadata?.title || categoryDialog.feedUrl
+            : ''
+        }
+        feedFaviconUrl={
+          categoryDialog ? cachedFeeds[categoryDialog.feedUrl]?.faviconUrl ?? null : null
+        }
+        categories={categories}
+        suggestedCategories={categoryDialogSuggestions}
+        selectedIds={
+          categoryDialog
+            ? feedCategories[normalizeFeedUrl(categoryDialog.feedUrl)] ?? []
+            : []
+        }
+        onSave={(categoryIds, newCategoryNames) => {
+          if (categoryDialog) {
+            handleSaveFeedCategories(categoryDialog.feedUrl, categoryIds, newCategoryNames);
+          }
+        }}
+        onClose={() => setCategoryDialog(null)}
       />
     </div>
   );

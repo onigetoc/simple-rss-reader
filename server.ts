@@ -26,7 +26,8 @@ interface CustomItem {
   contentSnippet?: string;
   description?: string;
   summary?: string;
-  categories?: string[];
+  category?: any;
+  categories?: any[];
   enclosure?: { url: string; type?: string; length?: string };
   mediaContent?: any;
   mediaThumbnail?: any;
@@ -52,6 +53,10 @@ const parser = new Parser<CustomFeed, CustomItem>({
       ['author', 'author'],
       ['description', 'description'],
       ['summary', 'summary'],
+      // RSS exposes <category> on item.categories, but rss-parser's Atom path
+      // ignores <category> entirely; this custom field captures both so the
+      // feed's own categories can be read as suggestions (Atom uses term="…").
+      ['category', 'category', { keepArray: true }],
     ],
   },
 });
@@ -386,22 +391,32 @@ function toSafeString(val: any, fallback = ''): string {
   return fallback;
 }
 
-function toSafeStringArray(arr: any): string[] {
-  if (!arr) return [];
-  const list = Array.isArray(arr) ? arr : [arr];
-  return list
-    .map((item) => {
-      if (typeof item === 'string') return item.trim();
-      if (item && typeof item === 'object') {
-        if (typeof item._ === 'string') return item._.trim();
-        if (typeof item.value === 'string') return item.value.trim();
-        if (typeof item.name === 'string') return item.name.trim();
-        if (typeof item['#text'] === 'string') return item['#text'].trim();
-        if (typeof item.$text === 'string') return item.$text.trim();
-      }
-      return '';
-    })
-    .filter(Boolean);
+/**
+ * Categories declared by an item: RSS `<category>text</category>` (already
+ * available as `item.categories`) and Atom `<category term="…"/>` (captured via
+ * the `category` custom field as `{ $: { term, scheme } }`). Deduplicated
+ * case-insensitively, keeping the first spelling.
+ */
+function extractItemCategories(item: CustomItem): string[] {
+  const raw = [...(Array.isArray(item.categories) ? item.categories : item.categories ? [item.categories] : []), ...(Array.isArray(item.category) ? item.category : item.category ? [item.category] : [])];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const entry of raw) {
+    let value = '';
+    if (typeof entry === 'string') {
+      value = entry;
+    } else if (entry && typeof entry === 'object') {
+      if (typeof entry.$?.term === 'string') value = entry.$.term;
+      else if (typeof entry.term === 'string') value = entry.term;
+      else value = toSafeString(entry);
+    }
+    const trimmed = typeof value === 'string' ? value.trim() : '';
+    const key = trimmed.toLowerCase();
+    if (!trimmed || seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
 }
 
 function extractAudio(item: CustomItem): string | undefined {
@@ -629,7 +644,7 @@ async function startServer() {
         );
         const author = toSafeString(item.author || item.creator);
         const description = toSafeString(item.description);
-        const categories = toSafeStringArray(item.categories);
+        const categories = extractItemCategories(item);
 
         return {
           id: String(id),

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { X, Copy, Check, ExternalLink, Chrome, Code, Settings } from 'lucide-react';
-import { CACHE_TTL_OPTIONS } from '../services/rssService';
+import { CACHE_TTL_OPTIONS, MAX_FEEDS_OPTIONS } from '../services/rssService';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -9,6 +9,9 @@ interface SettingsModalProps {
   /** Cache freshness window in ms (Settings tab). */
   cacheTtlMs: number;
   onCacheTtlChange: (ttlMs: number) => void;
+  /** Maximum number of feeds kept in the cache (Settings tab). */
+  maxFeeds: number;
+  onMaxFeedsChange: (count: number) => void;
 }
 
 type SettingsTab = 'settings' | 'extension';
@@ -19,6 +22,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   currentFeedUrl,
   cacheTtlMs,
   onCacheTtlChange,
+  maxFeeds,
+  onMaxFeedsChange,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('settings');
   const [copiedCode, setCopiedCode] = useState(false);
@@ -145,6 +150,31 @@ chrome.action.onClicked.addListener((tab) => {
               <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
                 Default: 30 minutes. The manual <strong>Refresh</strong> button (and the error{' '}
                 <strong>Retry</strong> button) always bypass the cache and fetch the live feed.
+              </p>
+
+              <label
+                htmlFor="max-feeds"
+                className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 pt-3"
+              >
+                Keep at most
+              </label>
+              <select
+                id="max-feeds"
+                value={maxFeeds}
+                onChange={(e) => onMaxFeedsChange(Number(e.target.value))}
+                className="w-full sm:w-64 text-sm px-3 py-2 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 focus:outline-hidden focus:ring-2 focus:ring-amber-500/50"
+              >
+                {MAX_FEEDS_OPTIONS.map((option) => (
+                  <option key={option.count} value={option.count}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                Once this many feeds are stored, adding a new one drops the{' '}
+                <strong>least recently refreshed</strong> feed to make room. A higher limit keeps more
+                feeds in <code className="text-amber-500">localStorage</code>: if it fills up you will be
+                warned, and the newest changes may not survive a reload.
               </p>
             </div>
           )}

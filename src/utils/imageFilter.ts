@@ -40,3 +40,21 @@ export function isImageTooSmall(width?: number | null, height?: number | null): 
   if (!width || !height) return false;
   return width < MIN_IMAGE_DIMENSION || height < MIN_IMAGE_DIMENSION;
 }
+
+/**
+ * Reduces an image URL to a comparable identity key so the same picture served
+ * under different spellings (`http` vs `https`, protocol-relative, with or
+ * without a `www.`, with CDN query params like `?width=800`) yields the same
+ * key. Purely lexical — no network, no DOM — so it's safe on client and server.
+ */
+export function normalizeImageUrlKey(url?: string | null): string {
+  if (!url) return '';
+  let value = url.trim();
+  if (!value) return '';
+  value = value.replace(/^[a-z][a-z0-9+.-]*:\/\//i, ''); // scheme
+  value = value.replace(/^\/\//, ''); // protocol-relative
+  value = value.replace(/^www\./i, '');
+  const queryStart = value.search(/[?#]/); // ?resize=800 / #hash are not identity
+  if (queryStart !== -1) value = value.slice(0, queryStart);
+  return value.toLowerCase().replace(/\/+$/, '');
+}
