@@ -1,6 +1,6 @@
 # RSS Viewer 📰
 
-A modern, fast and clean RSS and Atom feed reader, built for comfortable reading with direct URL parameter support, media extraction (images, YouTube videos and audio podcasts), an immersive reader mode, in-memory multi-feed aggregation and a smart, configurable local cache for instant navigation.
+A modern, fast and clean RSS and Atom feed reader, built for comfortable reading with direct URL parameter support, media extraction (images, YouTube videos and audio podcasts), an immersive reader mode, in-memory multi-feed aggregation, user categories (folders) and a smart, configurable local cache for instant navigation.
 
 ![RSS Viewer preview](https://raw.githubusercontent.com/onigetoc/simple-rss-reader/refs/heads/main/public/screenshot.png)
 
@@ -11,18 +11,27 @@ A modern, fast and clean RSS and Atom feed reader, built for comfortable reading
 ### 🔗 Direct URL gateway & Chrome extensions
 - **`?rss=` parameter**: Load any feed directly by opening `/?rss=https://example.com/feed.xml`.
 - **Extension / Bookmarklet integration**: Works with browser extensions (Chrome, Firefox) and one-click bookmarklets to send the current page's feed straight into the reader.
-- **Settings dialog**: The **Settings** button in the sidebar footer opens a tabbed dialog — **Settings** (cache duration) and **Extension** (the current feed's Chrome extension URL, the bookmarklet and the extension snippets).
+- **Settings dialog**: The **Settings** button in the sidebar footer opens a tabbed dialog — **Settings** (cache duration and feed cache limit) and **Extension** (the current feed's Chrome extension URL, the bookmarklet and the extension snippets).
 - **Compact URL bar**: The URL field, the icon-only **Load** button and the **Refresh** button share a single row.
 
 ### 📚 Aggregated "TODAY" view
 - **In-memory combined feeds**: Collects and deduplicates every RSS feed you visit during your session.
 - **Chronological sort**: Articles are sorted newest first, across all sources.
 - **20-article pagination**: Shows 20 articles initially with *"Load 20 more"*, *"Show all"* and *"Reset to 20"* buttons.
-- **Preloaded samples**: One-click button to inject a selection of tech news feeds (The Verge, Ars Technica, Hacker News, GitHub Blog).
+- **Default view & first run**: A fresh install opens directly on **TODAY**, with The Verge seeded in a default **Tech** category.
+- **Preloaded samples**: One-click button to inject a selection of news and tech feeds (The Verge, Hacker News, BBC News - World, TechCrunch).
 - **Loaded Feeds list**: Shows every feed currently held in memory with its article count and cache age. A search box filters the list, and hovering a feed reveals a **✕** to remove it from memory and `localStorage`; **Delete All** empties the whole cache after a confirmation dialog.
 - **Per-feed filter & bulk refresh**: A searchable combo box filters the aggregated list down to a single feed (type to find a feed by title or URL), and **Refresh all** re-fetches every in-memory feed from its source at once. When a single feed is open in the **Feed** view, a floating refresh button (icon only) reloads just that feed.
 
 > 💡 **Tip — search across everything:** When **TODAY** is showing every in-memory feed, the search bar queries the **entire combined list at once** — every article from every loaded feed, merged and deduplicated. This makes it great for precise research: even very specific or unexpected keywords can surface matching articles across all your sources. Keep in mind this cross-feed search only covers feeds currently in memory, so load (or **Refresh all**) the feeds you want to search through first.
+
+### 🗂️ Categories & feed organization
+- **Sidebar categories (folders)**: The **Feeds** section at the bottom of the sidebar lists your categories. Click a category to see the aggregated articles of every feed inside it, or expand it to open a single feed.
+- **Add category / Move to category**: An uncategorized feed shows an **Add category** button in the header; a categorized feed shows a **…** menu with **Move to…**. Both open the same dialog where a feed can belong to several categories at once.
+- **Feed category suggestions**: The dialog shows your existing categories on the left and the categories published by the feed itself on the right. RSS `<category>` tags and Atom `<category term="…"/>` tags are supported (for example The Verge publishes Analysis, Environment, Policy, Report and Science).
+- **Create, rename and delete**: Categories can be created from the sidebar or from the dialog. Hovering a category reveals small **pencil** (rename) and **trash** (delete) icons. Deleting a category asks for confirmation and **keeps every feed** — the feeds simply leave the category and become uncategorized unless they belong to another one.
+- **Uncategorized**: A read-only **Uncategorized** pseudo-folder gathers every loaded feed that belongs to no category, so it can be reopened and organized later.
+- **Tag search**: Clicking a tag in the article reader searches that tag across all loaded feeds in **TODAY**.
 
 ### ⚡ Smart configurable cache
 - **Per-feed cache**: Every feed you load (metadata + articles) is stored in `localStorage`, keyed by its URL, so it survives page reloads.
@@ -30,7 +39,7 @@ A modern, fast and clean RSS and Atom feed reader, built for comfortable reading
 - **Stale-while-revalidate**: Once a feed is older than the window, the cached articles are displayed immediately while the feed refreshes silently in the background. If the refresh fails, the cached copy is kept.
 - **Page reload revalidates expired feeds**: A full page load paints the cached articles instantly, then refreshes **every in-memory feed whose cache has expired** — fresh feeds are left untouched, so a refresh never re-fetches everything. A fresh cache entry is written when new content arrives.
 - **Manual refresh from source**: The refresh button (and the error **Retry** button) bypasses the cache and re-fetches the live feed, then updates the cache.
-- **Automatic pruning**: The cache is capped at 30 feeds; the oldest entries are removed automatically.
+- **Configurable feed limit**: Choose how many feeds the cache keeps (30, 60, 100 or 200; **100 by default**) in Settings. When the limit is exceeded, the least recently refreshed feeds are removed automatically.
 
 ### 📖 Full article reader (Reader View)
 - **Immersive, distraction-free reading**: Displays the full text, images and embedded videos.
@@ -73,7 +82,7 @@ A modern, fast and clean RSS and Atom feed reader, built for comfortable reading
 
 ### Requirements
 - [Node.js](https://nodejs.org/) (version 20 or higher recommended)
-- `npm` or `bun`
+- [Bun](https://bun.sh/) (used for development and builds in this repository)
 
 ### Installation
 
@@ -85,14 +94,14 @@ A modern, fast and clean RSS and Atom feed reader, built for comfortable reading
 
 2. **Install dependencies**:
    ```bash
-   npm install
+   bun install
    ```
 
 3. **Start the development server**:
    ```bash
-   npm run dev
+   bun run dev
    ```
-   The app will be available at `http://localhost:3008`.
+   The app will be available at `http://localhost:3008` (override with the `PORT` environment variable if needed).
 
 ---
 
@@ -100,11 +109,11 @@ A modern, fast and clean RSS and Atom feed reader, built for comfortable reading
 
 | Command | Description |
 | :--- | :--- |
-| `npm run dev` | Starts the Fastify backend server with the Vite middleware in development mode (on port 3008) |
-| `npm run build` | Builds the frontend with Vite and bundles the TypeScript backend with esbuild into `dist/server.cjs` |
-| `npm start` | Runs the compiled production server |
-| `npm run lint` | Validates the TypeScript types (`tsc --noEmit`) |
-| `npm run clean` | Removes the `dist` build folder |
+| `bun run dev` | Starts the Fastify backend server with the Vite middleware in development mode (on port 3008) |
+| `bun run build` | Builds the frontend with Vite and bundles the TypeScript backend with esbuild into `dist/server.cjs` |
+| `NODE_ENV=production bun start` | Runs the compiled production server |
+| `bun run lint` | Validates the TypeScript types (`tsc --noEmit`) |
+| `bun run clean` | Removes the `dist` build folder |
 
 ---
 
@@ -127,15 +136,15 @@ The reader integrates seamlessly with the [RSS Subscription Extension](https://c
 
 1. Install the extension in Chrome.
 2. Open the extension options and click **Manage**.
-3. Add a new reader with the following URL, where `%s` is automatically replaced by the current page's feed:
+3. Add a new reader with the following URL, where `%s` is automatically replaced by the current page's feed (the server runs on port **3008**):
 
    ```text
    http://localhost:3008/?rss=%s
    ```
 
-   ![Manage subscription configuration](https://github.com/onigetoc/simple-rss-reader/blob/main/public/rss-sub.png?raw=true)
+   ![Chrome RSS Subscription Extension reader configured with Simple Feed Viewer at http://localhost:3008/?rss=%s](https://raw.githubusercontent.com/onigetoc/simple-rss-reader/refs/heads/main/public/add-to-feed-viewer.png)
 
-Once configured, just click the extension icon while visiting a site to open its feed directly in Simple RSS Viewer.
+Once configured, just click the extension icon while visiting a site to open its feed directly in Simple RSS Viewer. The same `?rss=` URL works with the bookmarklet and the extension snippets shown in the **Settings → Extension** tab.
 
 ---
 
@@ -221,7 +230,7 @@ https://www.youtube.com/feeds/videos.xml?playlist_id=PLxxxxxxxxxxxxxxxx
 
 ### 📰 Preloaded tech feeds
 
-The **TODAY** view ships with a one-click sample pack (The Verge, Ars Technica, Hacker News, GitHub Blog) so you can start exploring right away.
+The **TODAY** view ships with a one-click sample pack (The Verge, Hacker News, BBC News - World, TechCrunch) so you can start exploring right away. On a fresh install, The Verge is also preloaded into the default **Tech** category and TODAY opens by default.
 
 ### ✍️ Medium tags
 
