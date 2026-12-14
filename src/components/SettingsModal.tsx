@@ -1,6 +1,19 @@
-import React, { useEffect, useState } from 'react';
-import { X, Copy, Check, ExternalLink, Chrome, Code, Settings } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  X,
+  Copy,
+  Check,
+  ExternalLink,
+  Chrome,
+  Code,
+  Settings,
+  FileJson,
+  Download,
+  Upload,
+  AlertTriangle,
+} from 'lucide-react';
 import { CACHE_TTL_OPTIONS, MAX_FEEDS_OPTIONS } from '../services/rssService';
+import { BACKUP_FILENAME, BackupImportSummary } from '../services/backupService';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -12,9 +25,16 @@ interface SettingsModalProps {
   /** Maximum number of feeds kept in the cache (Settings tab). */
   maxFeeds: number;
   onMaxFeedsChange: (count: number) => void;
+  /** Download all RSS data as RSS-Viewer.json (JSON tab). */
+  onExportBackup: () => void;
+  /** Import a backup JSON file into the current data (Import / Export tab). */
+  onImportBackup: (
+    jsonText: string,
+    mode: 'merge' | 'replace'
+  ) => BackupImportSummary;
 }
 
-type SettingsTab = 'settings' | 'extension';
+type SettingsTab = 'settings' | 'extension' | 'json';
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
@@ -24,16 +44,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onCacheTtlChange,
   maxFeeds,
   onMaxFeedsChange,
+  onExportBackup,
+  onImportBackup,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('settings');
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedCurrentFeed, setCopiedCurrentFeed] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [importStatus, setImportStatus] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
 
-  // Always open on the Settings tab, then let the user switch to Extension.
+  // Always open on the Settings tab, then let the user switch to other tabs.
   useEffect(() => {
-    if (isOpen) setActiveTab('settings');
+    if (isOpen) {
+      setActiveTab('settings');
+      setImportStatus(null);
+      setImportMode('merge');
+    }
   }, [isOpen]);
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImportStatus(null);
+    try {
+      const text = await file.text();
+      const summary = onImportBackup(text, importMode);
+      setImportStatus({
+        type: 'success',
+        text:
+          importMode === 'replace'
+            ? `Restore complete: ${summary.feedsAdded} feed(s), ${summary.categoriesAdded} category(ies), ${summary.favoritesAdded} bookmark(s) loaded from backup. Current data was replaced.`
+            : `Import complete: ${summary.feedsAdded} feed(s) added, ${summary.feedsUpdated} updated, ${summary.categoriesAdded} category(ies) added, ${summary.favoritesAdded} bookmark(s) added.`,
+      });
+    } catch (err: any) {
+      setImportStatus({
+        type: 'error',
+        text: err?.message || 'Unable to import this file.',
+      });
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -82,7 +137,7 @@ chrome.action.onClicked.addListener((tab) => {
             <div>
               <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">Settings</h2>
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                Cache, ?rss= URL, bookmarklet and browser extension
+                Cache, import/export, ?rss= URL, bookmarklet and browser extension
               </p>
             </div>
           </div>
@@ -112,6 +167,14 @@ chrome.action.onClicked.addListener((tab) => {
           >
             <Chrome className="w-3.5 h-3.5" />
             <span>Extension</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('json')}
+            className={tabClass(activeTab === 'json')}
+          >
+            <FileJson className="w-3.5 h-3.5" />
+            <span>Import / Export</span>
           </button>
         </div>
 
@@ -176,6 +239,113 @@ chrome.action.onClicked.addListener((tab) => {
                 feeds in <code className="text-amber-500">localStorage</code>: if it fills up you will be
                 warned, and the newest changes may not survive a reload.
               </p>
+            </div>
+          )}
+
+          {activeTab === 'json' && (
+            <div className="space-y-5">
+              {/* JSON backup and restore: RSS-Viewer.json */}
+              <div className="space-y-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                  Import / Export RSS data
+                </h3>
+                <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
+                  <code className="text-amber-500">localStorage</code> is tied to the browser
+                  profile and address of this app. Export your data to{' '}
+                  <code className="text-amber-500">{BACKUP_FILENAME}</code> and import it in
+                  another browser, another origin, or an Electron window to recover all your feeds.
+                </p>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-bold text-zinc-800 dark:text-zinc-200">
+                    <Download className="w-4 h-4 text-amber-500" />
+                    <span>Download backup</span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                    Exports all cached feeds and articles, categories, category assignments,
+                    bookmarks, history and settings as <strong>{BACKUP_FILENAME}</strong>.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onExportBackup}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-zinc-950 text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download {BACKUP_FILENAME}</span>
+                  </button>
+                </div>
+
+                <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-bold text-zinc-800 dark:text-zinc-200">
+                    <Upload className="w-4 h-4 text-amber-500" />
+                    <span>Import backup</span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                    Choose an <strong>{BACKUP_FILENAME}</strong> file to restore feeds, categories,
+                    bookmarks and history.
+                  </p>
+                  <div className="space-y-1.5">
+                    <label className="flex items-start gap-2 text-[11px] leading-snug cursor-pointer text-zinc-600 dark:text-zinc-300">
+                      <input
+                        type="radio"
+                        name="import-mode"
+                        checked={importMode === 'merge'}
+                        onChange={() => setImportMode('merge')}
+                        className="mt-0.5 accent-amber-500"
+                      />
+                      <span>
+                        <strong>Merge</strong> — keep current data and add imported feeds.
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-2 text-[11px] leading-snug cursor-pointer text-zinc-600 dark:text-zinc-300">
+                      <input
+                        type="radio"
+                        name="import-mode"
+                        checked={importMode === 'replace'}
+                        onChange={() => setImportMode('replace')}
+                        className="mt-0.5 accent-amber-500"
+                      />
+                      <span>
+                        <strong>Replace</strong> — reset current data and restore only the backup.
+                      </span>
+                    </label>
+                  </div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    onChange={handleImportFile}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Choose {BACKUP_FILENAME}…</span>
+                  </button>
+                </div>
+              </div>
+
+              {importStatus && (
+                <div
+                  className={`flex items-start gap-2 p-3 rounded-lg border text-xs leading-relaxed ${
+                    importStatus.type === 'success'
+                      ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-red-500/10 border-red-500/25 text-red-700 dark:text-red-300'
+                  }`}
+                >
+                  {importStatus.type === 'success' ? (
+                    <Check className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                  )}
+                  <span>{importStatus.text}</span>
+                </div>
+              )}
             </div>
           )}
 

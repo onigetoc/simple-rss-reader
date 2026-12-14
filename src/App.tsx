@@ -73,6 +73,7 @@ import {
   seedDefaultCategory,
   setFeedCategoryIds,
 } from './services/categoriesService';
+import { BackupImportSummary, downloadBackupJson, importBackupJson } from './services/backupService';
 import { Sidebar } from './components/Sidebar';
 import { FeedItemCard } from './components/FeedItemCard';
 import { FeedFavicon } from './components/FeedFavicon';
@@ -605,6 +606,31 @@ export default function App() {
       handleSelectFeed(trimmed);
     },
     [handleSelectFeed]
+  );
+
+  // Import / Export (Settings): download RSS-Viewer.json or import a backup
+  // into the live state and localStorage (merge or full replace).
+  const handleExportBackup = useCallback(() => {
+    downloadBackupJson();
+  }, []);
+
+  const handleImportBackup = useCallback(
+    (jsonText: string, mode: 'merge' | 'replace'): BackupImportSummary => {
+      const result = importBackupJson(jsonText, mode);
+      setCachedFeeds(result.feeds);
+      setCategories(result.categories);
+      setFeedCategories(result.feedCategories);
+      setFavorites(result.favorites);
+      setHistory(result.history);
+      setTheme(result.settings.theme);
+      setFontSize(result.settings.fontSize);
+      setCacheTtlMs(result.settings.cacheTtlMs);
+      setMaxFeeds(result.settings.maxFeeds);
+      // Show the restored feeds on TODAY so the result is immediately visible.
+      handleTabChange('all-feeds');
+      return result.summary;
+    },
+    [handleTabChange]
   );
 
   // Open a category: the aggregated articles of every feed followed into it.
@@ -1980,6 +2006,8 @@ export default function App() {
         onCacheTtlChange={handleCacheTtlChange}
         maxFeeds={maxFeeds}
         onMaxFeedsChange={handleMaxFeedsChange}
+        onExportBackup={handleExportBackup}
+        onImportBackup={handleImportBackup}
       />
 
       {/* Follow / Move-to-category dialog of the open feed */}

@@ -11,7 +11,7 @@ A modern, fast and clean RSS and Atom feed reader, built for comfortable reading
 ### 🔗 Direct URL gateway & Chrome extensions
 - **`?rss=` parameter**: Load any feed directly by opening `/?rss=https://example.com/feed.xml`.
 - **Extension / Bookmarklet integration**: Works with browser extensions (Chrome, Firefox) and one-click bookmarklets to send the current page's feed straight into the reader.
-- **Settings dialog**: The **Settings** button in the sidebar footer opens a tabbed dialog — **Settings** (cache duration and feed cache limit) and **Extension** (the current feed's Chrome extension URL, the bookmarklet and the extension snippets).
+- **Settings dialog**: The **Settings** button in the sidebar footer opens a tabbed dialog — **Settings** (cache duration and feed cache limit), **Extension** (the current feed's Chrome extension URL, the bookmarklet and the extension snippets) and **Import / Export** (JSON backup and restore).
 - **Compact URL bar**: The URL field, the icon-only **Load** button and the **Refresh** button share a single row.
 
 ### 📚 Aggregated "TODAY" view
@@ -40,6 +40,14 @@ A modern, fast and clean RSS and Atom feed reader, built for comfortable reading
 - **Page reload revalidates expired feeds**: A full page load paints the cached articles instantly, then refreshes **every in-memory feed whose cache has expired** — fresh feeds are left untouched, so a refresh never re-fetches everything. A fresh cache entry is written when new content arrives.
 - **Manual refresh from source**: The refresh button (and the error **Retry** button) bypasses the cache and re-fetches the live feed, then updates the cache.
 - **Configurable feed limit**: Choose how many feeds the cache keeps (30, 60, 100 or 200; **100 by default**) in Settings. When the limit is exceeded, the least recently refreshed feeds are removed automatically.
+
+### 📦 Import / Export (JSON backup)
+- **Why it exists**: Everything is stored in `localStorage`, which is tied to the browser profile and the app's origin. Exporting lets you move your data to another browser, another origin, or an Electron window (for example when `localhost:3008` is opened from a different host app).
+- **Download `RSS-Viewer.json`**: From **Settings → Import / Export**, export all cached feeds and their articles, categories, feed-to-category assignments, bookmarks, history and settings into a single `RSS-Viewer.json` file.
+- **Import a backup**: Pick an `RSS-Viewer.json` file and choose how to apply it:
+  - **Merge**: keep the current data and add imported feeds/categories/bookmarks (categories are matched by id or case-insensitive name, feeds by normalized URL).
+  - **Replace**: clear the current RSS data sets and restore only the backup — ideal for a full restore into an existing installation.
+- **Immediate feedback**: The dialog reports how many feeds/categories/bookmarks were imported, shows a clear error if the JSON file is invalid, and returns to **TODAY** after a successful import so the restored feeds are immediately visible.
 
 ### 📖 Full article reader (Reader View)
 - **Immersive, distraction-free reading**: Displays the full text, images and embedded videos.

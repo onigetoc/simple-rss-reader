@@ -50,6 +50,19 @@ function persistCategories(categories: FeedCategory[]): FeedCategory[] {
   return categories;
 }
 
+/** Replace the stored categories list (used by JSON backup import). */
+export function replaceCategories(categories: FeedCategory[]): FeedCategory[] {
+  const cleaned = (Array.isArray(categories) ? categories : [])
+    .filter(isFeedCategory)
+    .map((category) => ({
+      id: category.id.trim(),
+      name: category.name.trim(),
+      createdAt: typeof category.createdAt === 'number' ? category.createdAt : 0,
+    }))
+    .filter((category) => category.id.length > 0 && category.name.length > 0);
+  return persistCategories(cleaned);
+}
+
 /**
  * Create a category unless one already carries the same name (case-insensitive).
  * Returns the full, updated list.
@@ -160,6 +173,21 @@ function persistFeedCategoryMap(map: FeedCategoryMap): FeedCategoryMap {
     // Persisting is best-effort: the in-memory map still drives the UI.
   }
   return map;
+}
+
+/** Replace the stored feed → category map (used by JSON backup import). */
+export function replaceFeedCategoryMap(map: FeedCategoryMap): FeedCategoryMap {
+  const cleaned: FeedCategoryMap = {};
+  if (!map || typeof map !== 'object') return persistFeedCategoryMap(cleaned);
+  for (const [feedUrl, ids] of Object.entries(map)) {
+    if (!Array.isArray(ids)) continue;
+    const uniqueIds = Array.from(
+      new Set(ids.filter((id): id is string => typeof id === 'string' && id.length > 0))
+    );
+    const key = normalizeFeedUrl(feedUrl) || feedUrl;
+    if (key && uniqueIds.length > 0) cleaned[key] = uniqueIds;
+  }
+  return persistFeedCategoryMap(cleaned);
 }
 
 /** Category ids of a feed (empty when it is loaded but not followed anywhere). */

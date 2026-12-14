@@ -301,6 +301,17 @@ export function removeFavorite(id: string): FeedItem[] {
   }
 }
 
+/** Replace the whole bookmarks list (used by JSON backup import). */
+export function replaceFavorites(items: FeedItem[]): FeedItem[] {
+  try {
+    const sanitized = (Array.isArray(items) ? items : []).map(sanitizeFeedItem);
+    localStorage.setItem(STORAGE_FAVORITES_KEY, JSON.stringify(sanitized));
+    return sanitized;
+  } catch {
+    return getSavedFavorites();
+  }
+}
+
 export function isItemFavorite(item: FeedItem, favorites: FeedItem[]): boolean {
   return favorites.some((fav) => fav.id === item.id || (fav.link && fav.link === item.link));
 }
@@ -339,6 +350,23 @@ export function removeFromHistory(url: string): FeedHistoryItem[] {
     return updated;
   } catch {
     return [];
+  }
+}
+
+/** Replace the whole history list (used by JSON backup import). */
+export function replaceFeedHistory(items: FeedHistoryItem[]): FeedHistoryItem[] {
+  try {
+    const cleaned = (Array.isArray(items) ? items : [])
+      .filter((item) => item && typeof item.url === 'string')
+      .map((item) => ({
+        url: item.url,
+        title: typeof item.title === 'string' ? item.title : item.url,
+        timestamp: Number.isFinite(item.timestamp) ? item.timestamp : 0,
+      }));
+    localStorage.setItem(STORAGE_HISTORY_KEY, JSON.stringify(cleaned));
+    return cleaned;
+  } catch {
+    return getFeedHistory();
   }
 }
 
@@ -740,6 +768,18 @@ export function clearFeedsCache(): void {
   try {
     localStorage.removeItem(STORAGE_FEEDS_CACHE_KEY);
   } catch {}
+}
+
+/** Replace the stored feeds cache (used by JSON backup import). */
+export function replaceCachedFeeds(
+  cache: Record<string, CachedFeedEntry>
+): Record<string, CachedFeedEntry> {
+  try {
+    localStorage.setItem(STORAGE_FEEDS_CACHE_KEY, JSON.stringify(cache ?? {}));
+  } catch {
+    // Best effort: getCachedFeeds below still returns what is readable.
+  }
+  return getCachedFeeds();
 }
 
 // Google's favicon service always returns an image for a domain (falling back
